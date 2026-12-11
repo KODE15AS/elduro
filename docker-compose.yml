@@ -7,6 +7,7 @@ services:
     build: .
     image: elduro/web:latest
     user: "1000:1000"
+    secrets: [elduro_db]
     ports:
       - "8094:8080"
     volumes:
@@ -20,6 +21,8 @@ services:
       # mariadb:11.4-containeren (dokumentert unntak, AGENTS.md) - web må da
       # også joines til dens docker-nett (gjøres ved provisjonering).
       ELDURO_DB_URL: ${ELDURO_DB_URL:-}
+      # Passordet leveres av Bitvordr (elduro/mariadb) og settes inn i URL-en.
+      ELDURO_DB_PASSORD_FIL: /run/secrets/elduro_db
       ELDURO_SUBJECT_ID: ${ELDURO_SUBJECT_ID:-subject-1}
       # Beltelåsing for dual-H10 (per-enhet-arbitrering, 21.09.2026):
       # "kildemønster=belte-id", kommaseparert; '*' på slutten = prefiks-match.
@@ -50,3 +53,7 @@ networks:
   drengr-nett:
     name: drengr-nett
     external: true
+
+secrets:
+  elduro_db:
+    file: ./secrets/mariadb/PASS

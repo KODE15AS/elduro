@@ -1,6 +1,7 @@
 //! MariaDB-ingest av live-rammer (kanonisk arkiv, se
 //! docs/format/arkivkoding-vurdering.md). Aktiveres av ELDURO_DB_URL
-//! (mysql://bruker:passord@vert:3306/elduro); uten den er alt no-op, så
+//! (mysql://bruker@vert:3306/elduro, passordet fra ELDURO_DB_PASSORD_FIL);
+//! uten den er alt no-op, så
 //! backend kan kjøre uten database til den er provisjonert.
 //!
 //! Dedup: frames har PRIMARY KEY (device_id, stream, ts_device_ns) og
@@ -30,11 +31,42 @@ fn now_ns() -> u64 {
         .unwrap_or(0)
 }
 
+/// Setter inn passordet fra ELDURO_DB_PASSORD_FIL (levert av Bitvordr) i en
+/// URL uten passord. Uten variabelen brukes URL-en som den er.
+fn url_med_passord(url: String) -> Result<String, String> {
+    let Some(sti) = std::env::var("ELDURO_DB_PASSORD_FIL").ok().filter(|v| !v.is_empty()) else {
+        return Ok(url);
+    };
+    let passord = std::fs::read_to_string(&sti)
+        .map_err(|e| format!("ELDURO_DB_PASSORD_FIL kan ikke leses ({sti}): {e}"))?;
+    let (skjema, rest) = url.split_once("://").ok_or("ELDURO_DB_URL mangler «://»")?;
+    let (bruker, vert) = rest.split_once('@').ok_or("ELDURO_DB_URL mangler bruker")?;
+    if bruker.contains(':') {
+        return Err("ELDURO_DB_URL har passord, og ELDURO_DB_PASSORD_FIL er også satt".into());
+    }
+    let kodet: String = passord
+        .trim()
+        .bytes()
+        .map(|b| match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => (b as char).to_string(),
+            _ => format!("%{b:02X}"),
+        })
+        .collect();
+    Ok(format!("{skjema}://{bruker}:{kodet}@{vert}"))
+}
+
 impl Ingest {
     pub fn from_env() -> Self {
         let Ok(url) = std::env::var("ELDURO_DB_URL") else {
             println!("ingest: ELDURO_DB_URL ikke satt - arkivskriving er av");
             return Ingest(None);
+        };
+        let url = match url_med_passord(url) {
+            Ok(url) => url,
+            Err(e) => {
+                eprintln!("ingest: {e}");
+                std::process::exit(1);
+            }
         };
         let (tx, rx) = mpsc::unbounded_channel();
         tokio::spawn(writer(url, rx));
